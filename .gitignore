@@ -1,0 +1,26 @@
+# Build output and caches
+.gradle/
+build/
+.intellijPlatform/
+.kotlin/
+
+# IDE and OS files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Local configuration and secrets
+local.properties
+.env
+.env.*
+*.pem
+*.key
+*.jks
+*.keystore
+
+# Working notes and local agent settings: not for the public repository
+.superpowers/
+docs/superpowers/
+.claude/settings.local.json
+CLAUDE.local.md

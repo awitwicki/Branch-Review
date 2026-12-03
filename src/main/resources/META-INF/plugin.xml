@@ -1,0 +1,35 @@
+<idea-plugin>
+    <id>dev.branchreview</id>
+    <name>Branch Review</name>
+    <vendor>Branch Review</vendor>
+
+    <description><![CDATA[
+        <p>Self-review your branch before opening a pull request.</p>
+        <p>Branch Review adds a tool window that lists the files your branch changed since it forked from
+        the target branch, lets you tick each file as <b>reviewed</b>, and shows how far along you are.</p>
+        <ul>
+            <li>Several reviews side by side, each a pair "my branch → target branch".</li>
+            <li>Checkmarks are bound to file content: change the file and its checkmark disappears.</li>
+            <li>Progress is measured in changed lines, not in file count.</li>
+            <li>Standard changes tree and standard diff viewer.</li>
+        </ul>
+        <p>Everything is local. The plugin sends nothing anywhere and never switches branches on its own.
+        It works with any Git hosting, including Bitbucket.</p>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.vcs</depends>
+    <depends>com.intellij.platform.vcs</depends>
+    <depends>Git4Idea</depends>
+
+    <resource-bundle>messages.BranchReviewBundle</resource-bundle>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Branch Review"
+                    anchor="left"
+                    secondary="false"
+                    icon="/icons/branchReview.svg"
+                    factoryClass="dev.branchreview.ui.BranchReviewToolWindowFactory"/>
+        <diff.DiffExtension implementation="dev.branchreview.diff.ForeignBranchDiffExtension"/>
+    </extensions>
+</idea-plugin>
