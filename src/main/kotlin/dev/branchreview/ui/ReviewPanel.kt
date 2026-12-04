@@ -30,6 +30,8 @@ import dev.branchreview.core.ChangedFile
 import dev.branchreview.core.ProgressCalculator
 import dev.branchreview.core.isReviewed
 import dev.branchreview.core.visibleFiles
+import dev.branchreview.diff.ReviewBranch
+import dev.branchreview.diff.ReviewDiffPreview
 import dev.branchreview.ide.BranchReviewBundle
 import dev.branchreview.ide.BranchReviewService
 import dev.branchreview.ide.LoadedReview
@@ -49,11 +51,15 @@ class ReviewPanel(
     private val project: Project,
     parent: Disposable,
     private val onBack: () -> Unit,
-    private val onShowDiff: (review: LoadedReview, changes: List<Change>, index: Int, uncommitted: Boolean) -> Unit,
 ) : SimpleToolWindowPanel(true, true) {
     private val service = BranchReviewService.getInstance(project)
     private val tree = ReviewChangesTree(project)
     private val inclusionModel = ReviewInclusionModel(::toggle)
+
+    /** Double click or Enter opens the diff tab; after that it follows the selection in the tree. */
+    private val diffPreview = ReviewDiffPreview(tree, tree::groupTag) {
+        review?.let { ReviewBranch(it.id.root, it.id.source) }
+    }
     private val titleLabel = JBLabel()
     private val progressLabel = JBLabel()
     private val progressBar = JProgressBar(0, 100)
@@ -76,13 +82,13 @@ class ReviewPanel(
         set(value) = PropertiesComponent.getInstance(project).setValue(HIDE_REVIEWED_KEY, value, false)
 
     init {
+        Disposer.register(parent, diffPreview)
         Disposer.register(parent) {
             disposed = true
             tree.shutdown()
         }
 
         tree.setInclusionModel(inclusionModel)
-        tree.setDoubleClickAndEnterKeyHandler { showDiffForSelection() }
 
         header.border = JBUI.Borders.empty(6, 10)
         header.add(titleLabel, BorderLayout.NORTH)
@@ -107,7 +113,7 @@ class ReviewPanel(
         val expander = DefaultTreeExpander(tree)
         val group = DefaultActionGroup().apply {
             add(object : DumbAwareAction(BranchReviewBundle.message("action.back"), null, AllIcons.Actions.Back) {
-                override fun actionPerformed(e: AnActionEvent) = onBack()
+                override fun actionPerformed(e: AnActionEvent) = leave()
             })
             add(Separator.getInstance())
             add(object : DumbAwareAction(
@@ -139,14 +145,21 @@ class ReviewPanel(
                 AllIcons.General.Remove,
             ) {
                 override fun actionPerformed(e: AnActionEvent) {
-                    currentId?.let { confirmAndDelete(project, it) { onBack() } }
+                    currentId?.let { confirmAndDelete(project, it) { leave() } }
                 }
             })
         }
         actionManager.createActionToolbar("BranchReviewPanel", group, true).also { it.targetComponent = tree }
     }
 
+    /** Back to the list of reviews; the diff tab of this review goes away with it. */
+    private fun leave() {
+        diffPreview.closePreview()
+        onBack()
+    }
+
     fun open(id: ReviewId) {
+        diffPreview.closePreview()
         currentId = id
         review = null
         fileByChange = emptyMap()
@@ -276,16 +289,6 @@ class ReviewPanel(
                 onEdt { refresh() }
             }
         }
-    }
-
-    private fun showDiffForSelection() {
-        val review = review ?: return
-        // Only a file opens a diff; double-clicking a folder or a group just expands it.
-        val selected = tree.selectedFileChange() ?: return
-        val uncommittedGroup = tree.isUncommitted(selected)
-        val changes = tree.displayedChanges(uncommittedGroup)
-        val index = changes.indexOfFirst { it === selected }
-        if (index >= 0) onShowDiff(review, changes, index, uncommittedGroup)
     }
 
     private companion object {

@@ -9,7 +9,6 @@ import com.intellij.openapi.vcs.changes.ui.ChangesGroupingPolicyFactory
 import com.intellij.openapi.vcs.changes.ui.SimpleAsyncChangesTreeModel
 import com.intellij.openapi.vcs.changes.ui.TagChangesBrowserNode
 import com.intellij.openapi.vcs.changes.ui.TreeModelBuilder
-import com.intellij.openapi.vcs.changes.ui.VcsTreeModelData
 import com.intellij.ui.SimpleTextAttributes
 import dev.branchreview.ide.BranchReviewBundle
 import javax.swing.tree.DefaultTreeModel
@@ -37,13 +36,8 @@ class ReviewChangesTree(project: Project) : AsyncChangesTree(project, true, fals
 
     fun isUncommitted(change: Change): Boolean = uncommitted.any { it === change }
 
-    /** Changes of one group in the order the tree shows them. */
-    fun displayedChanges(uncommittedGroup: Boolean): List<Change> =
-        VcsTreeModelData.all(this).userObjects(Change::class.java).filter { isUncommitted(it) == uncommittedGroup }
-
-    /** The change of the selected node, if exactly a file node is selected. */
-    fun selectedFileChange(): Change? =
-        (selectionPath?.lastPathComponent as? ChangesBrowserNode<*>)?.userObject as? Change
+    /** The group header of an uncommitted change; `null` for a file of the review. */
+    fun groupTag(change: Change): ChangesBrowserNode.Tag? = if (isUncommitted(change)) UncommittedTag else null
 
     private fun buildModel(grouping: ChangesGroupingPolicyFactory): DefaultTreeModel {
         val committed = committed

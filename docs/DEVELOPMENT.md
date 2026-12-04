@@ -35,7 +35,7 @@ Useful properties:
 build.gradle.kts, settings.gradle.kts, gradle.properties   build configuration
 .github/workflows/release.yml                              CI: build, test, verify, release
 src/main/resources/
-  META-INF/plugin.xml                     plugin descriptor: tool window, diff extension
+  META-INF/plugin.xml                     plugin descriptor: tool window
   icons/                                  tool window icon (light and dark)
   messages/BranchReviewBundle.properties  every user-visible string
 src/main/kotlin/dev/branchreview/
@@ -55,7 +55,9 @@ src/main/kotlin/dev/branchreview/
     ChangeFactory.kt       ChangedFile -> platform Change
     BranchReviewBundle.kt  access to the message bundle
   ui/                      tool window, review list, New Review dialog, changes tree, progress bar
-  diff/                    opening the standard diff, the F4 guard and its Checkout hint
+  diff/                    the diff tab and "Jump to Source"
+    ReviewDiffPreview.kt   diff preview that follows the selection in the tree
+    BranchGuard.kt         F4 guard: where "Jump to Source" leads, and the Checkout hint
 src/test/kotlin/dev/branchreview/
   core/...                 mirrors core/
   testutil/TempGitRepo.kt  throwaway Git repository for tests
@@ -73,7 +75,22 @@ tests and against Git4Idea in the IDE. State changes are pure functions on the i
 **`ide`, `ui`, `diff`** are thin glue. `BranchReviewService` (one per project) owns a `ReviewStore`
 per repository root, loads branch diffs off the UI thread, and notifies the UI when Git4Idea reports
 a repository change. The UI reuses platform components — `AsyncChangesTree` with an `InclusionModel`
-for the checkboxes, and the standard diff viewer — instead of drawing its own.
+for the checkboxes, and the editor diff preview of the Commit window (`TreeHandlerEditorDiffPreview`)
+— instead of drawing its own.
+
+### Diff and "Jump to Source"
+
+`ReviewDiffPreview` gives the tree the behaviour of the Commit window: a double click or Enter opens
+the diff tab, and while the tab is open it follows the selection in the tree. The platform does the
+tracking; the plugin only says which changes the tree holds.
+
+F4 in that diff is the platform's own action, and it opens the *local* file. For a file of the review
+that is right only while the review's branch is checked out. Do not try to put another action on the
+same shortcut: inside a diff the built-in action suppresses every other action bound to it, so a
+competitor is silently never called. Instead `BranchGuard.kt` wraps the diff contents so that the
+navigation target they hand out checks the branch at the moment of the jump: on the review's branch
+it opens the local file at the same line, otherwise it shows the hint with the *Checkout* link.
+Uncommitted changes are local files already and are not wrapped.
 
 ### Rules the code relies on
 
@@ -146,7 +163,10 @@ The IDE layer has no automated tests. After changing it, click through these in 
 - editing a ticked file removes its checkmark; reverting the edit brings it back;
 - *Hide Reviewed* and refresh work;
 - the uncommitted group appears only when the review's branch is checked out;
-- double-click opens the diff; F4 opens the file on the review's branch, and shows the *Checkout*
+- double-click and Enter open the diff tab; with the tab open, a single click on another file (and
+  the arrow keys) switch the diff to it; with the tab closed, a single click opens nothing;
+- *Back to Reviews* and opening another review close the diff tab;
+- F4 in the diff opens the file on the review's branch, and shows the *Checkout*
   hint on any other branch;
 - deleting the source branch removes the review; deleting the target branch leaves it with a message.
 

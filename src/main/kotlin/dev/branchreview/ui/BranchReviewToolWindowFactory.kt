@@ -4,7 +4,6 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
-import dev.branchreview.diff.ReviewDiff
 import java.awt.CardLayout
 import javax.swing.JPanel
 
@@ -22,9 +21,6 @@ class BranchReviewToolWindowFactory : ToolWindowFactory, DumbAware {
             onBack = {
                 cards.show(host, LIST)
                 listPanel.reload()
-            },
-            onShowDiff = { review, changes, index, uncommitted ->
-                ReviewDiff.show(project, review, changes, index, uncommitted)
             },
         )
         listPanel = ReviewListPanel(project, disposable) { id ->

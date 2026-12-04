@@ -30,6 +30,5 @@
                     secondary="false"
                     icon="/icons/branchReview.svg"
                     factoryClass="dev.branchreview.ui.BranchReviewToolWindowFactory"/>
-        <diff.DiffExtension implementation="dev.branchreview.diff.ForeignBranchDiffExtension"/>
     </extensions>
 </idea-plugin>

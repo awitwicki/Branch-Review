@@ -23,6 +23,8 @@ never talks to one.
   have no checkboxes and do not count towards progress.
 - **Native look** — the standard changes tree and the standard diff viewer, plus a *Hide Reviewed*
   toggle.
+- **Diff that follows the tree** — as in the Commit window: once the diff tab is open, selecting
+  another file in the tree shows that file in the same tab.
 - **Safe F4** — *Jump to Source* from a diff opens the file only when the review's branch is checked
   out; otherwise you get a hint with a *Checkout* link instead of the wrong version of the file.
 
@@ -44,7 +46,8 @@ never talks to one.
 1. Open the **Branch Review** tool window (left side, next to *Commit*).
 2. Click **New Review…**, pick *My branch* (defaults to the current one) and *Target branch*
    (defaults to the one you picked last time). Only local branches are listed.
-3. Double-click a file to open its diff. Tick the checkbox when you are done with it.
+3. Double-click a file (or press Enter) to open its diff. While the diff tab is open, a single click
+   on another file switches the diff to it. Tick the checkbox when you are done with a file.
 4. Use **Back to Reviews** to return to the list.
 
 To delete a review, right-click it in the list (or select it and press Delete), or use
