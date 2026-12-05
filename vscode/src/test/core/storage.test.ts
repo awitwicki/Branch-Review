@@ -191,3 +191,16 @@ test('commonGitDir: a submodule keeps its own git directory', () => {
     outer.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner.root, 'sub');
     assert.equal(commonGitDir(path.join(outer.root, 'sub')), path.join(outer.root, '.git', 'modules', 'sub'));
 });
+
+test('backup of a corrupt file replaces a symlink instead of writing through it', () => {
+    const outside = file + '.outside';
+    fs.writeFileSync(outside, 'untouched');
+    fs.symlinkSync(outside, file + '.bak');
+    fs.writeFileSync(file, '{not json');
+
+    assert.deepEqual(new ReviewStore(file).load(), EMPTY_STATE);
+
+    assert.equal(fs.readFileSync(outside, 'utf8'), 'untouched');
+    assert.equal(fs.lstatSync(file + '.bak').isSymbolicLink(), false);
+    assert.equal(fs.readFileSync(file + '.bak', 'utf8'), '{not json');
+});

@@ -33,11 +33,12 @@ export class ReviewStore {
     /** Missing file: empty state. Unreadable file: it is kept as `<name>.bak` and an empty state is returned. */
     load(): ReviewState {
         if (!fs.statSync(this.file, { throwIfNoEntry: false })?.isFile()) return EMPTY_STATE;
+        const text = fs.readFileSync(this.file, 'utf8');
         try {
-            return decodeState(fs.readFileSync(this.file, 'utf8'));
+            return decodeState(text);
         } catch (e) {
             if (!(e instanceof MalformedStateError)) throw e;
-            fs.copyFileSync(this.file, this.file + '.bak');
+            replaceFile(this.file + '.bak', text);
             return EMPTY_STATE;
         }
     }
@@ -83,16 +84,23 @@ export class ReviewStore {
     }
 
     private write(state: ReviewState): void {
-        // A freshly created, uniquely named file: a predictable temp name could be planted in the
-        // repository as a symlink and would redirect the write. "wx" refuses an existing name, and
-        // the rename replaces a link, never follows it.
-        const temp = `${this.file}.${randomBytes(8).toString('hex')}.tmp`;
-        try {
-            fs.writeFileSync(temp, encodeState(state), { encoding: 'utf8', flag: 'wx' });
-            fs.renameSync(temp, this.file);
-        } finally {
-            fs.rmSync(temp, { force: true });
-        }
+        replaceFile(this.file, encodeState(state));
+    }
+}
+
+/**
+ * Atomically replaces `file` through a freshly created, uniquely named file. Writing to a
+ * predictable name directly would follow a symlink planted under that name in the repository and
+ * redirect the write; "wx" refuses an existing name, and the rename replaces a link, never follows
+ * it.
+ */
+function replaceFile(file: string, text: string): void {
+    const temp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+        fs.writeFileSync(temp, text, { encoding: 'utf8', flag: 'wx' });
+        fs.renameSync(temp, file);
+    } finally {
+        fs.rmSync(temp, { force: true });
     }
 }
 
