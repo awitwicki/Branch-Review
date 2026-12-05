@@ -1,0 +1,234 @@
+{
+  "name": "branch-review",
+  "displayName": "Branch Review",
+  "description": "Self-review a branch before opening a pull request: changed files, \"reviewed\" checkboxes and line-based progress.",
+  "version": "0.1.0",
+  "publisher": "branchreview",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "review",
+    "branch",
+    "diff"
+  ],
+  "main": "./out/extension.js",
+  "extensionDependencies": [
+    "vscode.git"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Branch Review runs Git in the workspace."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "branchReview",
+          "title": "Branch Review",
+          "icon": "resources/branchReview.svg"
+        }
+      ]
+    },
+    "views": {
+      "branchReview": [
+        {
+          "id": "branchReview.view",
+          "name": "Reviews",
+          "icon": "resources/branchReview.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "branchReview.view",
+        "contents": "No Git repository in this workspace",
+        "when": "branchReview.ready && branchReview.mode == list && !branchReview.hasGit"
+      },
+      {
+        "view": "branchReview.view",
+        "contents": "No reviews yet\n[New Review…](command:branchReview.newReview)",
+        "when": "branchReview.ready && branchReview.mode == list && branchReview.hasGit"
+      }
+    ],
+    "commands": [
+      {
+        "command": "branchReview.newReview",
+        "title": "New Review…",
+        "category": "Branch Review",
+        "icon": "$(add)"
+      },
+      {
+        "command": "branchReview.refresh",
+        "title": "Refresh",
+        "category": "Branch Review",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "branchReview.back",
+        "title": "Back to Reviews",
+        "category": "Branch Review",
+        "icon": "$(arrow-left)"
+      },
+      {
+        "command": "branchReview.hideReviewed",
+        "title": "Hide Reviewed",
+        "category": "Branch Review",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "branchReview.showReviewed",
+        "title": "Show Reviewed",
+        "category": "Branch Review",
+        "icon": "$(filter-filled)"
+      },
+      {
+        "command": "branchReview.deleteReview",
+        "title": "Delete Review",
+        "category": "Branch Review",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "branchReview.openFile",
+        "title": "Open File",
+        "category": "Branch Review",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "branchReview.openReview",
+        "title": "Open Review",
+        "category": "Branch Review"
+      },
+      {
+        "command": "branchReview.openDiff",
+        "title": "Open Changes",
+        "category": "Branch Review"
+      },
+      {
+        "command": "branchReview.openUncommitted",
+        "title": "Open Uncommitted Changes",
+        "category": "Branch Review"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "branchReview.back",
+          "when": "branchReview.mode == review"
+        },
+        {
+          "command": "branchReview.hideReviewed",
+          "when": "branchReview.mode == review && !branchReview.hideReviewed"
+        },
+        {
+          "command": "branchReview.showReviewed",
+          "when": "branchReview.mode == review && branchReview.hideReviewed"
+        },
+        {
+          "command": "branchReview.deleteReview",
+          "when": "branchReview.mode == review"
+        },
+        {
+          "command": "branchReview.openFile",
+          "when": "resourceScheme == branch-review"
+        },
+        {
+          "command": "branchReview.openReview",
+          "when": "false"
+        },
+        {
+          "command": "branchReview.openDiff",
+          "when": "false"
+        },
+        {
+          "command": "branchReview.openUncommitted",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "branchReview.newReview",
+          "when": "view == branchReview.view && branchReview.mode == list && branchReview.hasGit",
+          "group": "navigation@1"
+        },
+        {
+          "command": "branchReview.back",
+          "when": "view == branchReview.view && branchReview.mode == review",
+          "group": "navigation@1"
+        },
+        {
+          "command": "branchReview.refresh",
+          "when": "view == branchReview.view",
+          "group": "navigation@2"
+        },
+        {
+          "command": "branchReview.hideReviewed",
+          "when": "view == branchReview.view && branchReview.mode == review && !branchReview.hideReviewed",
+          "group": "navigation@3"
+        },
+        {
+          "command": "branchReview.showReviewed",
+          "when": "view == branchReview.view && branchReview.mode == review && branchReview.hideReviewed",
+          "group": "navigation@3"
+        },
+        {
+          "command": "branchReview.deleteReview",
+          "when": "view == branchReview.view && branchReview.mode == review",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "branchReview.deleteReview",
+          "when": "view == branchReview.view && viewItem == review",
+          "group": "inline"
+        },
+        {
+          "command": "branchReview.deleteReview",
+          "when": "view == branchReview.view && viewItem == review",
+          "group": "1_modification"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "branchReview.openFile",
+          "when": "resourceScheme == branch-review",
+          "group": "navigation"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "branchReview.deleteReview",
+        "key": "delete",
+        "mac": "cmd+backspace",
+        "when": "focusedView == branchReview.view && branchReview.mode == list"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -p . --watch",
+    "test": "tsc -p . && node --test \"out/test/**/*.test.js\"",
+    "package": "tsc -p . && vsce package --no-dependencies --skip-license --allow-missing-repository",
+    "test:ide": "tsc -p . && node out/test/integration/launch.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "^5.6.0"
+  }
+}
