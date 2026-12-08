@@ -74,8 +74,12 @@ Every push to `main` that changes non-documentation files releases both plugins 
 through `.github/workflows/release.yml`, under one version; the patch version is computed from the
 latest `vX.Y.Z` tag.
 
-- Do not bump `pluginVersion` in `rider/gradle.properties` or `version` in `vscode/package.json` for
-  ordinary changes. Change them, both together, only to start a new minor or major version.
+- After changing non-documentation files, bump the version to the one the push will release: the
+  latest `vX.Y.Z` tag (`git tag --sort=-v:refname | head -1`, after `git fetch --tags`) with the
+  patch number increased by one. Set it in `pluginVersion` in `rider/gradle.properties`, in
+  `version` in `vscode/package.json` and in the two `version` fields at the top of
+  `vscode/package-lock.json` - always the same value in all of them. One bump per push is enough.
+- To start a new minor or major version, set that version in the same places instead.
 - Do not create `v*` tags or releases by hand.
 - GitHub Actions are pinned to commit hashes with the version in a comment; keep both in sync.
 

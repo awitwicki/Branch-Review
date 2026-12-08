@@ -2,7 +2,7 @@
   "name": "branch-review",
   "displayName": "Branch Review",
   "description": "Self-review a branch before opening a pull request: changed files, \"reviewed\" checkboxes and line-based progress.",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "publisher": "branchreview",
   "private": true,
   "engines": {

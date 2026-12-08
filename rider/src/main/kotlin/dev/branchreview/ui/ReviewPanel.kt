@@ -77,6 +77,9 @@ class ReviewPanel(
     private var shownCommitted: List<ChangedFile> = emptyList()
     private var uncommitted: List<Change> = emptyList()
 
+    /** Collapsed folders of every review opened in this session; see [TreeMemory]. */
+    private val treeMemories = HashMap<ReviewId, TreeMemory>()
+
     private var hideReviewed: Boolean
         get() = PropertiesComponent.getInstance(project).getBoolean(HIDE_REVIEWED_KEY, false)
         set(value) = PropertiesComponent.getInstance(project).setValue(HIDE_REVIEWED_KEY, value, false)
@@ -145,7 +148,11 @@ class ReviewPanel(
                 AllIcons.General.Remove,
             ) {
                 override fun actionPerformed(e: AnActionEvent) {
-                    currentId?.let { confirmAndDelete(project, it) { leave() } }
+                    val id = currentId ?: return
+                    confirmAndDelete(project, id) {
+                        treeMemories.remove(id)
+                        leave()
+                    }
                 }
             })
         }
@@ -236,7 +243,11 @@ class ReviewPanel(
             } else {
                 BranchReviewBundle.message("review.all.hidden")
             }
-            tree.setData(committedChanges.filter { it.first in visibleSet }.map { it.second }, newUncommitted)
+            tree.setData(
+                committedChanges.filter { it.first in visibleSet }.map { it.second },
+                newUncommitted,
+                treeMemories.getOrPut(review.id) { TreeMemory() },
+            )
         } else {
             tree.repaint()
         }

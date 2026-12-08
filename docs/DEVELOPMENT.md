@@ -37,6 +37,7 @@ immutable `ReviewState`. The two cores mirror each other file by file:
 | `storage/ReviewStateJson.kt` | `storage/reviewStateJson.ts` | on-disk format |
 | `storage/ReviewStore.kt` | `storage/reviewStore.ts` | locked read-modify-write of the state file |
 | — (the platform's changes tree) | `fileTree.ts` | folders of the files tree |
+| `TreeCollapse.kt` | — (the tree view keeps it by item id) | which folders stay collapsed over a rebuild of the tree |
 | — (Git4Idea) | `git/execGitRunner.ts` | `GitRunner` on top of a git executable |
 
 **Everything else** is thin glue over what the IDE already has — its changes tree, its diff viewer,
@@ -67,6 +68,7 @@ its Git integration. Do not reimplement those.
 | Progress | File weight is `added + deleted`, or `1` for a binary file or when that sum is `0`. The percentage is floored; 100% only when every file is ticked. |
 | Folder checkboxes | Ticking a folder ticks the files under it. |
 | Refresh | Manual button, plus an automatic reload when the repository changes. |
+| Collapsed folders, selection | A folder the user collapsed stays collapsed, and the selected file stays selected, when the tree is rebuilt - after a reload, a change of the uncommitted files, or *Hide Reviewed*. Remembered per review until the IDE window is closed; not stored on disk. |
 | Pruning | A review is removed automatically only when its *source* branch is gone. A missing target branch, or no merge-base, shows a message and keeps the review. An empty branch list is treated as "not loaded yet" and prunes nothing. |
 | Detached HEAD, rebase | The current branch is `null`: the uncommitted group is hidden and the jump to the local file behaves as on a foreign branch. |
 | Multi-repository projects | A review belongs to one Git root. The repository is asked for only when there is more than one. |
@@ -167,6 +169,13 @@ off the UI thread, and notifies the UI when Git4Idea reports a repository change
 platform components — `AsyncChangesTree` with an `InclusionModel` for the checkboxes, and the editor
 diff preview of the Commit window (`TreeHandlerEditorDiffPreview`).
 
+The platform's tree resets itself each time it is rebuilt (`ChangesTree.ALWAYS_RESET` is its
+default): it expands the folders, collapses those without a ticked file and selects the first ticked
+file, which also moves the diff tab there. `ReviewChangesTree` passes a `TreeStateStrategy` of its
+own instead, which collapses the remembered folders again and restores the selection. The platform's `ALWAYS_KEEP` does not fit: it
+knows a node by its place in the tree, and the files of the review move under a group header as
+soon as the first uncommitted change appears.
+
 All Git calls go through Git4Idea (`IdeGitRunner`), never `ProcessBuilder`, and never on the EDT.
 
 ### Diff and "Jump to Source"
@@ -194,6 +203,10 @@ The IDE layer has no automated tests. After changing it, click through these in 
 - ticking a file and a folder updates the progress bar and survives an IDE restart;
 - editing a ticked file removes its checkmark; reverting the edit brings it back;
 - *Hide Reviewed* and refresh work;
+- a collapsed folder stays collapsed after editing a file of the branch, after ticking a file with
+  *Hide Reviewed* on, and after *Back to Reviews* and opening the review again;
+- with the diff tab open, editing a file of the branch leaves the selection and the diff tab on the
+  same file;
 - the uncommitted group appears only when the review's branch is checked out;
 - double-click and Enter open the diff tab; with the tab open, a single click on another file (and
   the arrow keys) switch the diff to it; with the tab closed, a single click opens nothing;
@@ -269,7 +282,8 @@ src/
   state file.
 - **Tree.** One `TreeView` shows either the list of reviews or an opened review; the context key
   `branchReview.mode` switches the toolbar. Checkbox state of files and folders is computed from the
-  marks on every render, never stored in the tree. Rows of review files carry URIs of a scheme of
+  marks on every render, never stored in the tree. Every row has a stable `id`, which is what makes
+  VS Code keep a collapsed folder collapsed over a refresh. Rows of review files carry URIs of a scheme of
   their own, which gives them file icons and status badges without picking up the decorations of the
   working tree.
 - **Progress.** A tree view has no progress bar; the progress is the first line of the view
@@ -296,6 +310,7 @@ pruning. It calls the handlers directly, so after changing the UI also click thr
 
 - **New Review…** with its two prompts, the preselected current branch and last target;
 - a click on a checkbox of a file and of a folder;
+- a collapsed folder stays collapsed after ticking a file and after a reload;
 - the welcome screens: no repository, no reviews;
 - *Open File* on another branch: the notification and its *Checkout* button;
 - deleting a review from the row, the context menu, the keyboard and the toolbar.
@@ -320,12 +335,15 @@ documentation:
 So:
 
 - an ordinary push produces the next **patch** release of both plugins, even when only one of them
-  changed, and you do not touch any version;
+  changed. CI would compute that version by itself, but the versions in the repository are kept in
+  step with the releases: before pushing a change of non-documentation files, set the version the
+  push will release (the latest tag plus one patch) in `rider/gradle.properties`,
+  `vscode/package.json` and the two `version` fields at the top of `vscode/package-lock.json`;
 - for a new **minor or major** version, set it in `rider/gradle.properties` and
   `vscode/package.json` (for example `0.2.0`) in the same push; later pushes continue from there
   (`0.2.1`, `0.2.2`, …);
-- CI never commits back to the repository, so the versions in those two files are only a floor: a
-  local build may show an older version than the latest release.
+- CI never commits back to the repository, so the versions in those files are only a floor: if a
+  bump was forgotten, the release still gets the right version, and a local build shows an older one.
 
 Pull requests run the same builds without the release step. The workflow can also be started by hand
 from the *Actions* tab.
