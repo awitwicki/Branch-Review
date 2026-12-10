@@ -61,3 +61,21 @@ export function visibleFiles(
 ): readonly ChangedFile[] {
     return hideReviewed ? files.filter((file) => !isReviewed(file, marks)) : files;
 }
+
+/**
+ * The row to select after the `selected` rows went away: the nearest one below them that
+ * `remains`, or else the nearest one above. `order` is the rows from top to bottom as they were
+ * before. `undefined` when no row remains or none of `selected` was a row.
+ */
+export function selectionAfterHiding<T>(
+    order: readonly T[],
+    selected: readonly T[],
+    remains: (row: T) => boolean,
+): T | undefined {
+    const positions = selected.map((row) => order.indexOf(row)).filter((index) => index >= 0);
+    if (positions.length === 0) return undefined;
+    return (
+        order.slice(Math.max(...positions) + 1).find(remains) ??
+        order.slice(0, Math.min(...positions)).reverse().find(remains)
+    );
+}

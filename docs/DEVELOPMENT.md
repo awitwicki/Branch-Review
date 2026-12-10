@@ -29,15 +29,15 @@ immutable `ReviewState`. The two cores mirror each other file by file:
 | --- | --- | --- |
 | `Model.kt` | `model.ts` | Mark, Review, ReviewState, ChangedFile, ChangeKind, BranchDiff |
 | `Progress.kt` | `progress.ts` | progress by changed lines |
-| `ReviewStateOps.kt` | `reviewStateOps.ts` | pure state transitions: add/remove review, marks, prune |
+| `ReviewStateOps.kt` | `reviewStateOps.ts` | pure state transitions: add/remove review, marks, prune; where the selection goes when its row is hidden |
 | `git/GitRunner.kt` | `git/gitRunner.ts` | the only door to Git, plus the error types |
 | `git/DiffParsers.kt` | `git/diffParsers.ts` | parsers for `git diff --raw -z` and `--numstat -z` |
 | `git/BranchDiffLoader.kt` | `git/branchDiffLoader.ts` | merge-base..tip diff of a branch, list of local branches |
 | `storage/GitDirLocator.kt` | `storage/gitDirLocator.ts` | finds the Git common directory (handles worktrees) |
 | `storage/ReviewStateJson.kt` | `storage/reviewStateJson.ts` | on-disk format |
 | `storage/ReviewStore.kt` | `storage/reviewStore.ts` | locked read-modify-write of the state file |
-| — (the platform's changes tree) | `fileTree.ts` | folders of the files tree |
-| `TreeCollapse.kt` | — (the tree view keeps it by item id) | which folders stay collapsed over a rebuild of the tree |
+| — (the platform's changes tree) | `fileTree.ts` | folders of the files tree, the file rows that can be seen |
+| `TreeCollapse.kt` | — (the view tracks collapse and expand events) | which folders stay collapsed over a rebuild of the tree |
 | — (Git4Idea) | `git/execGitRunner.ts` | `GitRunner` on top of a git executable |
 
 **Everything else** is thin glue over what the IDE already has — its changes tree, its diff viewer,
@@ -68,7 +68,9 @@ its Git integration. Do not reimplement those.
 | Progress | File weight is `added + deleted`, or `1` for a binary file or when that sum is `0`. The percentage is floored; 100% only when every file is ticked. |
 | Folder checkboxes | Ticking a folder ticks the files under it. |
 | Refresh | Manual button, plus an automatic reload when the repository changes. |
-| Collapsed folders, selection | A folder the user collapsed stays collapsed, and the selected file stays selected, when the tree is rebuilt - after a reload, a change of the uncommitted files, or *Hide Reviewed*. Remembered per review until the IDE window is closed; not stored on disk. |
+| Collapsed folders | A folder the user collapsed stays collapsed when the tree changes - after a reload, a change of the uncommitted files, a tick with *Hide Reviewed* on - and also when it comes back after all its files were hidden. Nothing but the user collapses or expands a folder. Remembered per review until the IDE window is closed; not stored on disk. |
+| Hide Reviewed | Hides ticked files, and folders left with none, at once; it never collapses or expands what stays. A ticked file whose content changed comes back unticked. Uncommitted changes are never hidden. |
+| Selection | The selected file stays selected when the tree changes. When its row is hidden, the selection moves to the next file row below that can be seen (or the nearest above), and an open diff of the hidden file moves with it. Rows inside a collapsed folder are skipped. |
 | Pruning | A review is removed automatically only when its *source* branch is gone. A missing target branch, or no merge-base, shows a message and keeps the review. An empty branch list is treated as "not loaded yet" and prunes nothing. |
 | Detached HEAD, rebase | The current branch is `null`: the uncommitted group is hidden and the jump to the local file behaves as on a foreign branch. |
 | Multi-repository projects | A review belongs to one Git root. The repository is asked for only when there is more than one. |
@@ -172,7 +174,8 @@ diff preview of the Commit window (`TreeHandlerEditorDiffPreview`).
 The platform's tree resets itself each time it is rebuilt (`ChangesTree.ALWAYS_RESET` is its
 default): it expands the folders, collapses those without a ticked file and selects the first ticked
 file, which also moves the diff tab there. `ReviewChangesTree` passes a `TreeStateStrategy` of its
-own instead, which collapses the remembered folders again and restores the selection. The platform's `ALWAYS_KEEP` does not fit: it
+own instead, which collapses the remembered folders again and restores the selection, or moves it
+to the next row when the selected one is gone. The platform's `ALWAYS_KEEP` does not fit: it
 knows a node by its place in the tree, and the files of the review move under a group header as
 soon as the first uncommitted change appears.
 
@@ -207,6 +210,8 @@ The IDE layer has no automated tests. After changing it, click through these in 
   *Hide Reviewed* on, and after *Back to Reviews* and opening the review again;
 - with the diff tab open, editing a file of the branch leaves the selection and the diff tab on the
   same file;
+- with *Hide Reviewed* on, ticking the selected file hides it, selects the next file and moves the
+  diff tab there; no folder collapses or expands; the last file of a folder takes the folder with it;
 - the uncommitted group appears only when the review's branch is checked out;
 - double-click and Enter open the diff tab; with the tab open, a single click on another file (and
   the arrow keys) switch the diff to it; with the tab closed, a single click opens nothing;
@@ -282,8 +287,11 @@ src/
   state file.
 - **Tree.** One `TreeView` shows either the list of reviews or an opened review; the context key
   `branchReview.mode` switches the toolbar. Checkbox state of files and folders is computed from the
-  marks on every render, never stored in the tree. Every row has a stable `id`, which is what makes
-  VS Code keep a collapsed folder collapsed over a refresh. Rows of review files carry URIs of a scheme of
+  marks on every render, never stored in the tree. Every row has a stable `id` that includes the
+  review, which is what makes VS Code keep a collapsed folder collapsed over a refresh. The view also
+  records collapse and expand events, per review: a folder that comes back after its files were
+  hidden gets its state from there, and so does the choice of the next row to select (`getParent`
+  exists for `TreeView.reveal`). Rows of review files carry URIs of a scheme of
   their own, which gives them file icons and status badges without picking up the decorations of the
   working tree.
 - **Progress.** A tree view has no progress bar; the progress is the first line of the view
@@ -303,14 +311,16 @@ src/
 state file and concurrent updates from several processes.
 
 `npm run test:ide` covers the glue in a real VS Code: discovery of the repository, opening a review
-without switching branches, the tree and its badges, ticking a file and a folder, *Hide Reviewed*,
+without switching branches, the tree and its badges, ticking a file and a folder, *Hide Reviewed*, the selection and the diff moving on when the
+selected file is hidden,
 both sides of a diff, refusal of forged document URIs, the uncommitted group, *Open File* on the
 review's branch, a checkmark disappearing and returning with the content, *Back to Reviews*, and
 pruning. It calls the handlers directly, so after changing the UI also click through these by hand:
 
 - **New Review…** with its two prompts, the preselected current branch and last target;
 - a click on a checkbox of a file and of a folder;
-- a collapsed folder stays collapsed after ticking a file and after a reload;
+- a collapsed folder stays collapsed after ticking a file and after a reload, and when it comes back
+  after *Hide Reviewed* is switched off;
 - the welcome screens: no repository, no reviews;
 - *Open File* on another branch: the notification and its *Checkout* button;
 - deleting a review from the row, the context menu, the keyboard and the toolbar.

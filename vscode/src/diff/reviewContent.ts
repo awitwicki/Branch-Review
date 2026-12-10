@@ -71,3 +71,14 @@ export async function closeReviewDiffs(): Promise<void> {
         .filter((tab) => tab.input instanceof vscode.TabInputTextDiff && tab.input.modified.scheme === SCHEME);
     if (tabs.length > 0) await vscode.window.tabGroups.close(tabs, true);
 }
+
+/** Whether a diff tab of a review shows one of these files; `paths` are relative to the repository root. */
+export function isReviewDiffOpen(root: string, paths: readonly string[]): boolean {
+    return vscode.window.tabGroups.all
+        .flatMap((group) => group.tabs)
+        .some((tab) => {
+            if (!(tab.input instanceof vscode.TabInputTextDiff)) return false;
+            const ref = parseContentUri(tab.input.modified);
+            return ref !== undefined && ref.root === root && paths.includes(ref.local);
+        });
+}

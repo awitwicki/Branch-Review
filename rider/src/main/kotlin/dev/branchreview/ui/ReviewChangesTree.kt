@@ -12,8 +12,8 @@ import com.intellij.openapi.vcs.changes.ui.TagChangesBrowserNode
 import com.intellij.openapi.vcs.changes.ui.TreeModelBuilder
 import com.intellij.openapi.vcs.changes.ui.VcsTreeModelData
 import com.intellij.ui.SimpleTextAttributes
-import com.intellij.util.ui.tree.TreeUtil
 import dev.branchreview.core.rememberCollapsed
+import dev.branchreview.core.selectionAfterHiding
 import dev.branchreview.ide.BranchReviewBundle
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
@@ -85,48 +85,71 @@ class ReviewChangesTree(project: Project) : AsyncChangesTree(project, true, fals
         return super.isInclusionVisible(node)
     }
 
+    /** What [KeepCollapsed] carries over a rebuild: the selection, and the rows there were from top to bottom. */
+    private class Selection(val selected: List<Any>, val rows: List<Any>)
+
     /**
      * Keeps the collapsed nodes and the selection over a rebuild, so the diff tab stays on the
-     * file it shows. The state is the selection; the
-     * collapsed nodes live in [memory], so that a folder that disappears for a while - all its
-     * files hidden - is still collapsed when it comes back.
+     * file it shows. When the selected rows are gone - ticked with "Hide Reviewed" on - the
+     * selection moves to the next row instead, and the diff tab follows it.
+     *
+     * The collapsed nodes live in [memory] and not in the state, so that a folder that disappears
+     * for a while - all its files hidden - is still collapsed when it comes back.
      */
-    private inner class KeepCollapsed(private val memory: TreeMemory?) : ChangesTree.TreeStateStrategy<List<Any>> {
-        override fun saveState(tree: ChangesTree): List<Any> {
+    private inner class KeepCollapsed(private val memory: TreeMemory?) : ChangesTree.TreeStateStrategy<Selection> {
+        override fun saveState(tree: ChangesTree): Selection {
             // The tree may still show another review; its folders say nothing about this one.
-            if (memory == null || shownMemory !== memory) return emptyList()
+            if (memory == null || shownMemory !== memory) return Selection(emptyList(), emptyList())
             val expanded = ArrayList<Any>()
             val collapsed = ArrayList<Any>()
-            collectState(tree.root, false, expanded, collapsed)
+            val rows = ArrayList<Any>()
+            collectState(tree.root, false, expanded, collapsed, rows)
             memory.collapsed = rememberCollapsed(memory.collapsed, expanded, collapsed)
-            return VcsTreeModelData.selected(tree).userObjects()
+            return Selection(VcsTreeModelData.selected(tree).userObjects(), rows)
         }
 
-        override fun restoreState(tree: ChangesTree, state: List<Any>, scrollToSelection: Boolean) {
+        override fun restoreState(tree: ChangesTree, state: Selection, scrollToSelection: Boolean) {
             shownMemory = memory
             // Not resetTreeState(): made for the Commit window, it also collapses the folders
             // without a ticked file and moves the selection - and the diff tab that follows it -
-            // to the first ticked file.
-            TreeUtil.expandAll(tree)
-            if (memory != null) collapseRemembered(tree.root, false, memory.collapsed)
-            if (state.isNotEmpty()) tree.setSelectedChanges(state)
+            // to the first ticked file. And not TreeUtil.expandAll(): it may finish later, after
+            // the folders were collapsed here.
+            applyState(tree.root, false, memory?.collapsed.orEmpty())
+            if (state.selected.isEmpty()) return
+
+            val present = HashSet(VcsTreeModelData.all(tree).userObjects())
+            val kept = state.selected.filter { it in present }
+            // The rows were collected from expanded folders only, so the next one is never inside
+            // a collapsed folder and selecting it expands nothing.
+            val select = kept.ifEmpty {
+                listOfNotNull(selectionAfterHiding(state.rows, state.selected) { it in present })
+            }
+            if (select.isNotEmpty()) tree.setSelectedChanges(select)
         }
     }
 
-    /** Sorts the nodes with children the user can see into [expanded] and [collapsed]. */
+    /**
+     * Sorts the nodes with children the user can see into [expanded] and [collapsed], and lists
+     * the files that can be seen, from top to bottom, in [rows].
+     */
     private fun collectState(
         node: ChangesBrowserNode<*>,
         inUncommitted: Boolean,
         expanded: MutableList<Any>,
         collapsed: MutableList<Any>,
+        rows: MutableList<Any>,
     ) {
         for (child in node.children()) {
-            if (child !is ChangesBrowserNode<*> || child.isLeaf) continue
+            if (child !is ChangesBrowserNode<*>) continue
+            if (child.isLeaf) {
+                child.userObject?.let { rows += it }
+                continue
+            }
             val uncommitted = inUncommitted || child.userObject === UncommittedTag
             val key = nodeKey(child, uncommitted) ?: continue
             if (isExpanded(TreePath(child.path))) {
                 expanded += key
-                collectState(child, uncommitted, expanded, collapsed)
+                collectState(child, uncommitted, expanded, collapsed, rows)
             } else {
                 // What is inside cannot be seen, so it cannot have been changed either.
                 collapsed += key
@@ -134,13 +157,17 @@ class ReviewChangesTree(project: Project) : AsyncChangesTree(project, true, fals
         }
     }
 
-    /** Children first: collapsing a node inside a collapsed one would expand its parents again. */
-    private fun collapseRemembered(node: ChangesBrowserNode<*>, inUncommitted: Boolean, remembered: Set<Any>) {
+    /**
+     * Expands every node of a new model except the [remembered] ones. Children first: changing a
+     * node inside a collapsed one expands its parents again.
+     */
+    private fun applyState(node: ChangesBrowserNode<*>, inUncommitted: Boolean, remembered: Set<Any>) {
         for (child in node.children()) {
             if (child !is ChangesBrowserNode<*> || child.isLeaf) continue
             val uncommitted = inUncommitted || child.userObject === UncommittedTag
-            collapseRemembered(child, uncommitted, remembered)
-            if (nodeKey(child, uncommitted) in remembered) collapsePath(TreePath(child.path))
+            applyState(child, uncommitted, remembered)
+            val path = TreePath(child.path)
+            if (nodeKey(child, uncommitted) in remembered) collapsePath(path) else expandPath(path)
         }
     }
 

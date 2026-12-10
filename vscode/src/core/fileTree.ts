@@ -58,3 +58,21 @@ export function buildFileTree<T>(items: readonly T[], pathOf: (item: T) => strin
 export function filesUnder<T>(node: DirNode<T>): T[] {
     return [...node.dirs.flatMap(filesUnder), ...node.files];
 }
+
+/** The files whose rows can be seen, from top to bottom: those of a collapsed folder are left out. */
+export function shownFiles<T>(node: DirNode<T>, isCollapsed: (dir: DirNode<T>) => boolean): T[] {
+    return [
+        ...node.dirs.flatMap((dir) => (isCollapsed(dir) ? [] : shownFiles(dir, isCollapsed))),
+        ...node.files,
+    ];
+}
+
+/** The first folder, from `root` down, that `holds` what is looked for; `undefined` when none does. */
+export function findDir<T>(root: DirNode<T>, holds: (dir: DirNode<T>) => boolean): DirNode<T> | undefined {
+    if (holds(root)) return root;
+    for (const dir of root.dirs) {
+        const found = findDir(dir, holds);
+        if (found) return found;
+    }
+    return undefined;
+}

@@ -97,6 +97,24 @@ export async function run(): Promise<void> {
     await vscode.commands.executeCommand('branchReview.showReviewed');
     assert.deepEqual(labels(), ['docs/deep', 'src']);
 
+    step('with Hide Reviewed on, ticking the selected file moves the selection and the diff to the next one');
+    anyView.onCheckboxes([[child('src'), vscode.TreeItemCheckboxState.Unchecked]]);
+    await until(() => marks() === 0);
+    await vscode.commands.executeCommand('branchReview.hideReviewed');
+    const selected = child('main.ts', child('app', child('src')));
+    await anyView.view.reveal(selected, { select: true });
+    await vscode.commands.executeCommand('branchReview.openDiff', (selected as any).file);
+    await until(() => vscode.window.tabGroups.all.flatMap((group) => group.tabs).some((tab) => tab.label.includes('main.ts')));
+    anyView.onCheckboxes([[selected, vscode.TreeItemCheckboxState.Checked]]);
+    await until(() => anyView.view.selection[0]?.file?.path === 'src/app/new-name.ts');
+    await until(() => vscode.window.tabGroups.all.flatMap((group) => group.tabs).some((tab) => tab.label.includes('new-name.ts')));
+    assert.deepEqual(labels(child('app', child('src'))), ['new-name.ts']);
+    assert.deepEqual(labels(), ['docs/deep', 'src']);
+    await vscode.commands.executeCommand('branchReview.showReviewed');
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    anyView.onCheckboxes([[child('src'), vscode.TreeItemCheckboxState.Checked]]);
+    await until(() => marks() === 3);
+
     step('the diff shows both versions from the object database');
     await vscode.commands.executeCommand('branchReview.openDiff', anyView.review.diff.files.find((file: any) => file.path === 'src/app/main.ts'));
     const diffTab = await until(() =>

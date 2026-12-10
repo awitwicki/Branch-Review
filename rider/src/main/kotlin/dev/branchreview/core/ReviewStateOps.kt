@@ -42,3 +42,15 @@ fun isCurrentBranch(reviewSource: String, currentBranch: String?): Boolean =
 
 fun visibleFiles(files: List<ChangedFile>, marks: Set<Mark>, hideReviewed: Boolean): List<ChangedFile> =
     if (hideReviewed) files.filterNot { it.isReviewed(marks) } else files
+
+/**
+ * The row to select after the [selected] rows went away: the nearest one below them that
+ * [remains], or else the nearest one above. [order] is the rows from top to bottom as they were
+ * before. `null` when no row remains or none of [selected] was a row.
+ */
+fun <T> selectionAfterHiding(order: List<T>, selected: Collection<T>, remains: (T) -> Boolean): T? {
+    val positions = selected.map { order.indexOf(it) }.filter { it >= 0 }
+    if (positions.isEmpty()) return null
+    return order.drop(positions.max() + 1).firstOrNull(remains)
+        ?: order.take(positions.min()).lastOrNull(remains)
+}

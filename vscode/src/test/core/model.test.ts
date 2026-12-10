@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildFileTree, filesUnder } from '../../core/fileTree';
+import { buildFileTree, filesUnder, findDir, shownFiles } from '../../core/fileTree';
 import { ChangedFile, ZERO_BLOB, fileMark, isReviewed, isZeroBlob, markKey, markOf, markSet } from '../../core/model';
 import { calculateProgress, percentOf } from '../../core/progress';
 import {
     findReview,
     isCurrentBranch,
     pruned,
+    selectionAfterHiding,
     visibleFiles,
     withMarks,
     withReview,
@@ -115,4 +116,38 @@ test('file tree: folders first, sorted, single-child chains merged', () => {
 test('file tree: empty input is an empty root', () => {
     const tree = buildFileTree([], (path: string) => path);
     assert.deepEqual(tree, { name: '', path: '', dirs: [], files: [] });
+});
+
+test('selection moves to the next row below the hidden one', () => {
+    const rows = ['a', 'b', 'c', 'd'];
+    assert.equal(selectionAfterHiding(rows, ['b'], (row) => row !== 'b'), 'c');
+});
+
+test('selection skips rows that are hidden too', () => {
+    const rows = ['a', 'b', 'c', 'd'];
+    assert.equal(selectionAfterHiding(rows, ['b'], (row) => row === 'a' || row === 'd'), 'd');
+});
+
+test('selection moves up when nothing is left below', () => {
+    const rows = ['a', 'b', 'c', 'd'];
+    assert.equal(selectionAfterHiding(rows, ['c', 'd'], (row) => row === 'a' || row === 'b'), 'b');
+});
+
+test('nothing is selected when no row is left or the selection was not a row', () => {
+    const rows = ['a', 'b'];
+    assert.equal(selectionAfterHiding(rows, ['a'], () => false), undefined);
+    assert.equal(selectionAfterHiding(rows, ['x'], () => true), undefined);
+});
+
+test('shownFiles lists files in tree order and skips collapsed folders', () => {
+    const tree = buildFileTree(['z.txt', 'src/b.ts', 'src/app/a.ts', 'docs/x.md'], (path) => path);
+    assert.deepEqual(shownFiles(tree, () => false), ['docs/x.md', 'src/app/a.ts', 'src/b.ts', 'z.txt']);
+    assert.deepEqual(shownFiles(tree, (dir) => dir.path === 'src'), ['docs/x.md', 'z.txt']);
+});
+
+test('findDir finds the folder that holds a file, merged folders included', () => {
+    const tree = buildFileTree(['z.txt', 'src/app/a.ts', 'docs/deep/x.md'], (path) => path);
+    assert.equal(findDir(tree, (dir) => dir.files.includes('docs/deep/x.md'))?.path, 'docs/deep');
+    assert.equal(findDir(tree, (dir) => dir.files.includes('z.txt'))?.path, '');
+    assert.equal(findDir(tree, (dir) => dir.files.includes('missing')), undefined);
 });

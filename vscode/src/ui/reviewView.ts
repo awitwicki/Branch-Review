@@ -1,10 +1,10 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { DirNode, buildFileTree, filesUnder } from '../core/fileTree';
+import { DirNode, buildFileTree, filesUnder, findDir, shownFiles } from '../core/fileTree';
 import { ChangeKind, ChangedFile, fileMark, isReviewed, markKey } from '../core/model';
 import { calculateProgress, percentOf } from '../core/progress';
-import { visibleFiles } from '../core/reviewStateOps';
-import { closeReviewDiffs, contentUri } from '../diff/reviewContent';
+import { selectionAfterHiding, visibleFiles } from '../core/reviewStateOps';
+import { closeReviewDiffs, contentUri, isReviewDiffOpen } from '../diff/reviewContent';
 import { BranchReviewService, LoadedReview, ReviewError, ReviewId, ReviewSummary, sameReview } from '../ide/service';
 import { strings } from '../ide/strings';
 import { newReview } from './newReview';
@@ -23,6 +23,12 @@ interface LocalFile {
 }
 
 type Group = 'branch' | 'uncommitted';
+
+/** The selection before the tree changed: the file rows there were from top to bottom, and the selected ones. */
+interface ShownSelection {
+    readonly rows: string[];
+    readonly selected: string[];
+}
 
 type Node =
     | { readonly type: 'review'; readonly summary: ReviewSummary }
@@ -49,6 +55,12 @@ export class ReviewView implements vscode.TreeDataProvider<Node>, vscode.FileDec
     private review: LoadedReview | undefined;
     private branchTree: DirNode<ChangedFile> = { name: '', path: '', dirs: [], files: [] };
     private localTree: DirNode<LocalFile> = { name: '', path: '', dirs: [], files: [] };
+    /**
+     * Folders and groups the user collapsed, per review. VS Code keeps that itself while a row
+     * stays in the tree; this is for a folder that comes back after all its files were hidden, and
+     * for knowing which rows can be seen.
+     */
+    private readonly collapsed = new Map<string, Set<string>>();
     private requests = 0;
     private stale = false;
     /** Writes of marks happen one at a time, in click order. */
@@ -59,6 +71,8 @@ export class ReviewView implements vscode.TreeDataProvider<Node>, vscode.FileDec
         this.disposables.push(
             this.view,
             this.view.onDidChangeCheckboxState((event) => this.onCheckboxes(event.items)),
+            this.view.onDidCollapseElement((event) => this.onCollapsed(event.element, true)),
+            this.view.onDidExpandElement((event) => this.onCollapsed(event.element, false)),
             this.view.onDidChangeVisibility((event) => {
                 if (event.visible && this.stale) this.refresh();
             }),
@@ -236,12 +250,105 @@ export class ReviewView implements vscode.TreeDataProvider<Node>, vscode.FileDec
     }
 
     private render(): void {
+        const before = this.shownSelection();
         const review = this.review;
         const committed = review ? visibleFiles(review.diff.files, review.marks, this.hideReviewed) : [];
         const local = review?.isCurrentBranch ? this.localFiles(review.id.root) : [];
         this.branchTree = buildFileTree(committed, (file) => file.path);
         this.localTree = buildFileTree(local, (file) => file.path);
         this.treeChanged.fire();
+        void this.followHidden(before);
+    }
+
+    // --- collapsed folders and the selection ---
+
+    /** Part of every row id: the same folder of two reviews is two rows, each with its own state. */
+    private reviewKey(): string {
+        const id = this.currentId;
+        return id ? `${id.root}|${id.source}|${id.target}` : '';
+    }
+
+    private collapsedRows(): Set<string> {
+        const key = this.reviewKey();
+        let rows = this.collapsed.get(key);
+        if (!rows) {
+            rows = new Set();
+            this.collapsed.set(key, rows);
+        }
+        return rows;
+    }
+
+    private onCollapsed(node: Node, collapsed: boolean): void {
+        const key = collapseKey(node);
+        if (!key) return;
+        if (collapsed) this.collapsedRows().add(key);
+        else this.collapsedRows().delete(key);
+    }
+
+    private collapsibleState(key: string): vscode.TreeItemCollapsibleState {
+        return this.collapsedRows().has(key)
+            ? vscode.TreeItemCollapsibleState.Collapsed
+            : vscode.TreeItemCollapsibleState.Expanded;
+    }
+
+    private get grouped(): boolean {
+        return this.localTree.dirs.length + this.localTree.files.length > 0;
+    }
+
+    private shownSelection(): ShownSelection {
+        const collapsed = this.collapsedRows();
+        const rows =
+            this.grouped && collapsed.has('group:branch')
+                ? []
+                : shownFiles(this.branchTree, (dir) => collapsed.has(`branch:${dir.path}`)).map((file) => file.path);
+        const selected = this.view.selection.flatMap((node) =>
+            node.type === 'file' ? [node.file.path] : node.type === 'branchDir' ? filesUnder(node.dir).map((file) => file.path) : [],
+        );
+        return { rows, selected };
+    }
+
+    /**
+     * The selected rows are gone - ticked with "Hide Reviewed" on: the selection moves to the next
+     * row, and so does the diff if it showed one of them. Nothing is expanded or collapsed for it.
+     */
+    private async followHidden(before: ShownSelection): Promise<void> {
+        const root = this.review?.id.root;
+        if (!root || before.selected.length === 0) return;
+        const remaining = new Map(filesUnder(this.branchTree).map((file) => [file.path, file]));
+        if (before.selected.some((selected) => remaining.has(selected))) return;
+        const next = selectionAfterHiding(before.rows, before.selected, (row) => remaining.has(row));
+        const file = next === undefined ? undefined : remaining.get(next);
+        if (!file) return;
+        try {
+            await this.view.reveal({ type: 'file', file }, { select: true, focus: false, expand: false });
+        } catch {
+            return; // The tree changed again meanwhile.
+        }
+        if (isReviewDiffOpen(root, before.selected)) await this.openDiff(file);
+    }
+
+    /** Lets VS Code find a row in the tree, which `reveal` needs. */
+    getParent(node: Node): Node | undefined {
+        const inTree = <T>(tree: DirNode<T>, group: Group, holds: (dir: DirNode<T>) => boolean, wrap: (dir: DirNode<T>) => Node) => {
+            const parent = findDir(tree, holds);
+            if (!parent) return undefined;
+            if (parent !== tree) return wrap(parent);
+            return this.grouped ? ({ type: 'group', group } as Node) : undefined;
+        };
+        const branchDir = (dir: DirNode<ChangedFile>): Node => ({ type: 'branchDir', dir });
+        const localDir = (dir: DirNode<LocalFile>): Node => ({ type: 'localDir', dir });
+        switch (node.type) {
+            case 'file':
+                return inTree(this.branchTree, 'branch', (dir) => dir.files.some((file) => file.path === node.file.path), branchDir);
+            case 'branchDir':
+                return inTree(this.branchTree, 'branch', (dir) => dir.dirs.some((child) => child.path === node.dir.path), branchDir);
+            case 'local':
+                return inTree(this.localTree, 'uncommitted', (dir) => dir.files.some((file) => file.path === node.file.path), localDir);
+            case 'localDir':
+                return inTree(this.localTree, 'uncommitted', (dir) => dir.dirs.some((child) => child.path === node.dir.path), localDir);
+            default:
+                return undefined;
+        }
     }
 
     private localFiles(root: string): LocalFile[] {
@@ -305,7 +412,7 @@ export class ReviewView implements vscode.TreeDataProvider<Node>, vscode.FileDec
     getChildren(node?: Node): Node[] {
         if (!node) {
             if (!this.currentId) return this.summaries.map((summary) => ({ type: 'review', summary }));
-            if (this.localTree.dirs.length + this.localTree.files.length === 0) return branchChildren(this.branchTree);
+            if (!this.grouped) return branchChildren(this.branchTree);
             return [
                 { type: 'group', group: 'uncommitted' },
                 { type: 'group', group: 'branch' },
@@ -329,23 +436,23 @@ export class ReviewView implements vscode.TreeDataProvider<Node>, vscode.FileDec
                 return this.reviewItem(node.summary);
             case 'group': {
                 const label = node.group === 'branch' ? strings.groupBranch : strings.groupUncommitted;
-                const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Expanded);
-                item.id = `group:${node.group}`;
+                const item = new vscode.TreeItem(label, this.collapsibleState(`group:${node.group}`));
+                item.id = `group:${this.reviewKey()}:${node.group}`;
                 return item;
             }
             case 'branchDir': {
-                const item = dirItem(node.dir, 'branch');
+                const item = this.dirItem(node.dir, 'branch');
                 const marks = this.review?.marks ?? new Set<string>();
                 item.checkboxState = checkbox(filesUnder(node.dir).every((file) => isReviewed(file, marks)));
                 return item;
             }
             case 'localDir':
-                return dirItem(node.dir, 'uncommitted');
+                return this.dirItem(node.dir, 'uncommitted');
             case 'file':
                 return this.fileItem(node.file);
             case 'local': {
                 const item = new vscode.TreeItem(node.file.uri, vscode.TreeItemCollapsibleState.None);
-                item.id = `local:${node.file.path}`;
+                item.id = `local:${this.reviewKey()}:${node.file.path}`;
                 item.command = { command: 'branchReview.openUncommitted', title: '', arguments: [node.file.uri] };
                 return item;
             }
@@ -375,12 +482,21 @@ export class ReviewView implements vscode.TreeDataProvider<Node>, vscode.FileDec
             vscode.Uri.from({ scheme: ROW_SCHEME, path: '/' + file.path, query: file.kind }),
             vscode.TreeItemCollapsibleState.None,
         );
-        item.id = `file:${file.path}`;
+        item.id = `file:${this.reviewKey()}:${file.path}`;
         item.checkboxState = checkbox(isReviewed(file, this.review?.marks ?? new Set<string>()));
         item.command = { command: 'branchReview.openDiff', title: '', arguments: [file] };
         const stats = file.binary ? strings.fileBinary : strings.fileStats(file.added, file.deleted);
         item.description = file.oldPath ? `${stats}  ${strings.fileRenamedFrom(file.oldPath)}` : stats;
         item.tooltip = `${file.path}\n${strings.kindLabel[file.kind]} · ${stats}`;
+        return item;
+    }
+
+    private dirItem(dir: DirNode<unknown>, group: Group): vscode.TreeItem {
+        const item = new vscode.TreeItem(dir.name, this.collapsibleState(`${group}:${dir.path}`));
+        item.id = `dir:${this.reviewKey()}:${group}:${dir.path}`;
+        item.iconPath = vscode.ThemeIcon.Folder;
+        item.resourceUri = vscode.Uri.from({ scheme: ROW_SCHEME, path: '/' + dir.path });
+        item.tooltip = dir.path;
         return item;
     }
 
@@ -416,13 +532,18 @@ function localChildren(dir: DirNode<LocalFile>): Node[] {
     ];
 }
 
-function dirItem(dir: DirNode<unknown>, group: Group): vscode.TreeItem {
-    const item = new vscode.TreeItem(dir.name, vscode.TreeItemCollapsibleState.Expanded);
-    item.id = `dir:${group}:${dir.path}`;
-    item.iconPath = vscode.ThemeIcon.Folder;
-    item.resourceUri = vscode.Uri.from({ scheme: ROW_SCHEME, path: '/' + dir.path });
-    item.tooltip = dir.path;
-    return item;
+/** What a row is called in the set of collapsed rows; `undefined` for a row that cannot be collapsed. */
+function collapseKey(node: Node): string | undefined {
+    switch (node.type) {
+        case 'group':
+            return `group:${node.group}`;
+        case 'branchDir':
+            return `branch:${node.dir.path}`;
+        case 'localDir':
+            return `uncommitted:${node.dir.path}`;
+        default:
+            return undefined;
+    }
 }
 
 function checkbox(checked: boolean): vscode.TreeItemCheckboxState {
